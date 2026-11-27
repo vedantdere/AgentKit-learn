@@ -1,0 +1,99 @@
+# Regression: Auto MPG
+
+Predict fuel economy in miles per gallon using `aklearn.neural_network.MLPRegressor`.
+
+## Dataset and source
+
+- [Hugging Face: scikit-learn/auto-mpg](https://huggingface.co/datasets/scikit-learn/auto-mpg).
+- CSV: `auto-mpg.csv`; pinned revision `5df91be3ec941e3ce0e9e214d0be2d208bcb6b05`.
+- 398 rows; target `mpg`.
+- Six numeric inputs: `cylinders`, `displacement`, `horsepower`, `weight`, `acceleration`, `model year`; categorical input: `origin`.
+- `car name` is excluded. The CSV has six missing horsepower entries represented by `?`.
+- The mirror's card labels its license **Apache 2.0** and attributes the source to UCI/StatLib. Dataset terms remain separate from aklearn's MIT code license.
+
+## Standalone usage
+
+`train.py` contains all the Python code for this example: dataset constants, Hugging Face download, preprocessing, training and metrics. It imports no sibling examples or shared helper and reads no separate metadata file. Install `aklearn` and the example dependencies from the repository first; then copy this single file anywhere and run:
+
+```bash
+python train.py
+python train.py --download-only
+python train.py --training-mode agent_only --share-training-examples
+```
+
+The last command makes model requests and requires SDK authentication. Commands below use repository-relative paths for convenience; after copying, use `python train.py` with the same flags.
+
+## Dataset download location
+
+Python uses the official `huggingface_hub` library and reads its external cache (normally `~/.cache/huggingface/hub`). No data is copied into this repository. Download/verify this dataset separately with:
+
+```bash
+python examples/regression/train.py --download-only
+```
+
+The training command also downloads automatically when needed. `--offline` uses only already cached Hub files. Custom `--cache-dir` paths must be outside the repository.
+
+## Install and run
+
+From the repository root:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[examples]'
+python examples/regression/train.py --output artifacts/regression/sklearn.json
+```
+
+This downloads/caches the pinned CSV and runs normal sklearn training, without model requests. Use `--offline` after the initial download.
+
+## Preprocessing and target units
+
+At seed 42 there are 238 training, 80 validation and 80 test rows.
+
+1. Split before fitting any preprocessing.
+2. Median-impute and standardize the six numeric features using training data.
+3. Impute/one-hot encode `origin` using training categories; unseen future categories are ignored by the encoder.
+4. Standardize the target using **training MPG values only**.
+
+The verified dataset yields nine transformed input coordinates (six numeric plus three origin indicators). The default MLP is `9 → 4 → 1`, with a linear output, lbfgs and at most 500 gradient iterations. Target standardization helps keep the regression weight problem numerically manageable.
+
+The MLP and agent operate on **standardized MPG**. Predictions are inverse-transformed before test metrics are calculated, so MAE and RMSE are reported in actual MPG units. An agent receiving shared examples sees standardized inputs and standardized targets, not raw MPG values; the task prompt explains this.
+
+## Run with the Claude agent
+
+```bash
+python -m pip install -e '.[examples,claude]'
+export ANTHROPIC_API_KEY="your-key"
+
+python examples/regression/train.py --training-mode agent_only --share-training-examples --max-training-examples 16 --max-trials 2 --compare-baseline --output artifacts/regression/agent_only.json
+```
+
+For sklearn training followed by agent refinement:
+
+```bash
+python examples/regression/train.py --training-mode hybrid --share-training-examples --compare-baseline --output artifacts/regression/hybrid.json
+```
+
+Agent modes make model requests. `--compare-baseline` trains a separate reference MLP; leave it off if you want no gradient-trained MLP in an agent-only run. The agent-only candidate always starts from initialization.
+
+Use `--agent tools` for scoped tensor tools. Python array operations additionally require `--enable-python`, a running Docker daemon, and `docker build -t aklearn-math:local docker/math`.
+
+## Interpret results
+
+- `mae_mpg`: mean absolute error in MPG; lower is better.
+- `rmse_mpg`: root mean squared error in MPG; lower is better and more sensitive to large errors.
+- `r2`: coefficient of determination; higher is better, 1 is perfect and values below zero are possible.
+- Validation selection uses **negative MSE on standardized MPG**, not raw MPG. Higher validation score is better.
+- `dummy_test` is a predictor based on the training target mean. The optional sklearn reference uses the same transformed training partition and MLP settings as the candidate.
+
+The validation set selects weight proposals. The test set is evaluated only after fitting and never attached to the agent. A sample of 16 examples may not describe the full relationship; agent-generated weights may fail to improve the model.
+
+## Local CSV
+
+```bash
+python examples/regression/train.py --csv /path/to/auto-mpg.csv --offline
+```
+
+Use the exact feature/target names above, including the space in `model year`. Empty, `?` and recognized missing numeric feature values are imputed using training data. Rows with missing targets are excluded and counted in the report. Additional columns are ignored. No rows in the pinned dataset have missing MPG targets.
+
+See [shared example options](../README.md), [pinned dataset constants in train.py](train.py) and [train.py](train.py).

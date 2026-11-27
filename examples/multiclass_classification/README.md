@@ -1,0 +1,89 @@
+# Multiclass classification: Iris
+
+Predict three flower species using `aklearn.neural_network.MLPClassifier` with softmax probabilities.
+
+## Dataset and source
+
+- [Hugging Face: scikit-learn/iris](https://huggingface.co/datasets/scikit-learn/iris).
+- CSV: `Iris.csv`; pinned revision `0bda0ce801be0fa2f464ff845a9d5ceae99aad7d`.
+- 150 rows; four measurements: `SepalLengthCm`, `SepalWidthCm`, `PetalLengthCm`, `PetalWidthCm`.
+- Target `Species`: `Iris-setosa`, `Iris-versicolor`, `Iris-virginica`.
+- The mirror's dataset card labels its license **CC0 1.0** and describes its UCI/Kaggle provenance. Follow the linked dataset terms when reusing the data.
+
+The row identifier `Id` is excluded. This example uses the pinned Hugging Face CSV directly, not an undocumented substitution with sklearn's bundled copy.
+
+## Standalone usage
+
+`train.py` contains all the Python code for this example: dataset constants, Hugging Face download, preprocessing, training and metrics. It imports no sibling examples or shared helper and reads no separate metadata file. Install `aklearn` and the example dependencies from the repository first; then copy this single file anywhere and run:
+
+```bash
+python train.py
+python train.py --download-only
+python train.py --training-mode agent_only --share-training-examples
+```
+
+The last command makes model requests and requires SDK authentication. Commands below use repository-relative paths for convenience; after copying, use `python train.py` with the same flags.
+
+## Dataset download location
+
+Python uses the official `huggingface_hub` library and reads its external cache (normally `~/.cache/huggingface/hub`). No data is copied into this repository. Download/verify this dataset separately with:
+
+```bash
+python examples/multiclass_classification/train.py --download-only
+```
+
+The training command also downloads automatically when needed. `--offline` uses only already cached Hub files. Custom `--cache-dir` paths must be outside the repository.
+
+## Install and run
+
+From the repository root:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[examples]'
+python examples/multiclass_classification/train.py --output artifacts/multiclass_classification/sklearn.json
+```
+
+No model/API calls are made in the default sklearn mode. The download is verified and cached; add `--offline` after the first run to require the cache.
+
+At seed 42, stratified splits contain 90 training, 30 validation and 30 test rows. Feature medians and standardization statistics are fitted on training rows only. The default network is `4 → 4 → 3`, with softmax outputs, lbfgs and at most 500 gradient iterations.
+
+## Run with an agent
+
+```bash
+python -m pip install -e '.[examples,claude]'
+export ANTHROPIC_API_KEY="your-key"
+
+python examples/multiclass_classification/train.py --training-mode agent_only --share-training-examples --max-training-examples 16 --max-trials 2 --compare-baseline --output artifacts/multiclass_classification/agent_only.json
+```
+
+For a trained starting point:
+
+```bash
+python examples/multiclass_classification/train.py --training-mode hybrid --share-training-examples --compare-baseline --output artifacts/multiclass_classification/hybrid.json
+```
+
+These modes make model requests. The agent sees the transformed feature order, class order and, with opt-in sharing, sampled standardized training features paired with original species labels. It never receives the test split. Candidate acceptance uses validation only.
+
+Add `--agent tools` for the scoped neural-network tools. Add `--enable-python` only after building the math image with `docker build -t aklearn-math:local docker/math` and starting Docker.
+
+## Metrics and comparison
+
+- Accuracy, balanced accuracy and macro F1: higher is better.
+- Multiclass log loss: lower is better. The probability columns follow `class_order`.
+- Confusion matrix and per-class report: identify which species are being confused.
+- Agent selection uses **negative multiclass log loss**, maximizing the score.
+- `dummy_test` is a class-prior predictor; `--compare-baseline` adds a separately trained sklearn MLP using the same training partition and settings.
+
+The agent-only candidate does not run gradient training; an explicitly requested comparison model does. Small test sets make accuracy variable, and a high classification accuracy does not guarantee calibrated probabilities. These examples do not claim that an agent will outperform sklearn.
+
+## Local data
+
+```bash
+python examples/multiclass_classification/train.py --csv /path/to/Iris.csv --offline
+```
+
+Use the four feature names and the `Species` labels listed above. Additional columns, including `Id`, are ignored. Numeric missing feature values are imputed from training rows only; unknown target labels are rejected.
+
+See [shared setup and evaluation details](../README.md), [pinned dataset constants in train.py](train.py) and [train.py](train.py).

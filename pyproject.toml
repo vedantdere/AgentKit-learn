@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aklearn"
+version = "0.1.0"
+description = "Experimental agent-guided weight editing for scikit-learn MLPs, by Wave Code"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{name = "Wave Code"}]
+dependencies = ["numpy>=1.24", "scikit-learn>=1.7,<1.10"]
+classifiers = ["Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Topic :: Scientific/Engineering :: Artificial Intelligence"]
+
+[project.optional-dependencies]
+examples = ["huggingface-hub>=0.27,<2"]
+claude = ["claude-agent-sdk>=0.1.81,<0.2", "mcp>=1.19,<2"]
+dev = ["pytest>=8", "build>=1.2", "ruff>=0.8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
