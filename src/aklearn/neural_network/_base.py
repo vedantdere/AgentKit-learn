@@ -13,6 +13,7 @@ from sklearn.utils.validation import check_consistent_length, check_is_fitted
 
 from .._examples import sample_training_examples
 from ..agents import TrialResult, WeightRequest
+from ..progress import log, stage
 from ..weights import WeightSnapshot
 
 
@@ -103,10 +104,15 @@ class AgentRefinementMixin:
                 training_weight = _safe_indexing(sample_weight, train)
         if classifier and X_val is not None and not np.isin(y_val, np.unique(y_train)).all():
             raise ValueError("Validation labels must be present in training data.")
-        if mode == "agent_only":
-            self._initialize_without_training(X_train, y_train)
-        else:
-            super().fit(X_train, y_train, sample_weight=training_weight)
+        progress = getattr(self.agent, "verbose", self.verbose)
+        with stage(
+            f"Initialize MLP ({mode})" if mode == "agent_only" else f"Train MLP ({mode})",
+            enabled=progress,
+        ):
+            if mode == "agent_only":
+                self._initialize_without_training(X_train, y_train)
+            else:
+                super().fit(X_train, y_train, sample_weight=training_weight)
         self.training_mode_ = mode
         self.history_ = []
         self.baseline_score_ = self.best_score_ = None
@@ -121,6 +127,7 @@ class AgentRefinementMixin:
         self.best_score_ = self.baseline_score_ = float(scorer(self, X_val, y_val))
         if not np.isfinite(self.best_score_):
             raise ValueError("Baseline validation score must be finite.")
+        log(f"Initial validation score: {self.best_score_:.6g}", enabled=progress)
         self.history_.append(TrialResult(0, self.best_score_, True))
         if not optimize:
             return self
@@ -165,12 +172,18 @@ class AgentRefinementMixin:
                 if not np.isfinite(score):
                     raise ValueError("Candidate validation score must be finite.")
                 accepted = score > self.best_score_ + self.min_improvement
+                log(
+                    f"Trial {trial}/{self.max_trials}: score={score:.6g}; "
+                    f"{'accepted' if accepted else 'rejected'}",
+                    enabled=progress,
+                )
                 self.history_.append(TrialResult(trial, score, accepted))
                 if accepted:
                     WeightSnapshot.from_estimator(candidate).apply_to(self)
                     self.best_score_ = score
                     self.agent_weights_edited_ = True
             except Exception as error:
+                log(f"Trial {trial} failed: {type(error).__name__}", enabled=progress)
                 self.history_.append(TrialResult(trial, None, False, type(error).__name__))
                 if self.on_agent_error == "raise":
                     raise

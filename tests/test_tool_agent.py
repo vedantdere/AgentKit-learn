@@ -27,7 +27,10 @@ def test_tool_agent_uses_private_candidate_and_no_weight_dump(sdk, tmp_path):
         yield Result({"done": True})
 
     module.query = query
-    with patch("aklearn.tool_agent.create_weight_tool_server", side_effect=lambda session: session):
+    with patch(
+        "aklearn.tool_agent.create_weight_tool_server",
+        side_effect=lambda session, **kwargs: session,
+    ):
         agent = ClaudeToolAgent()
         weights = agent.propose(original)
     assert weights.intercepts[0][0] == 3
@@ -59,7 +62,10 @@ def test_tool_proposal_is_still_validation_gated(sdk):
     module.query = query
     X = np.linspace(-1, 1, 40).reshape(-1, 1)
     y = 2 * X[:, 0] + 1
-    with patch("aklearn.tool_agent.create_weight_tool_server", side_effect=lambda session: session):
+    with patch(
+        "aklearn.tool_agent.create_weight_tool_server",
+        side_effect=lambda session, **kwargs: session,
+    ):
         model = MLPRegressor(
             hidden_layer_sizes=(),
             agent=ClaudeToolAgent(),
@@ -78,7 +84,10 @@ def test_tool_proposal_is_still_validation_gated(sdk):
         yield Result({"done": True})
 
     module.query = bad
-    with patch("aklearn.tool_agent.create_weight_tool_server", side_effect=lambda session: session):
+    with patch(
+        "aklearn.tool_agent.create_weight_tool_server",
+        side_effect=lambda session, **kwargs: session,
+    ):
         rejected = MLPRegressor(
             hidden_layer_sizes=(),
             agent=ClaudeToolAgent(),
@@ -122,8 +131,11 @@ def test_real_sdk_tool_registration_and_handlers():
 
         return wrap
 
+    tool_records = []
     with patch.object(sdk, "tool", side_effect=record):
-        server = create_weight_tool_server(session)
+        server = create_weight_tool_server(
+            session, tool_callback=lambda record, weights: tool_records.append((record, weights))
+        )
     assert server["type"] == "sdk"
     assert {tool.name for tool in registered} == set(TOOL_SCHEMAS)
 
@@ -137,3 +149,9 @@ def test_real_sdk_tool_registration_and_handlers():
                 assert result["is_error"] is True
 
     asyncio.run(run())
+    assert {record["tool"] for record, weights in tool_records} == {
+        "get_architecture",
+        "write_weights",
+    }
+    assert {record["success"] for record, weights in tool_records} == {True, False}
+    assert all(weights.parameter_count == 9 for record, weights in tool_records)

@@ -30,7 +30,9 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from aklearn import ClaudeAgent, ClaudeToolAgent, __version__
+from aklearn.artifacts import ExperimentRecorder
 from aklearn.neural_network import MLPClassifier
+from aklearn.progress import log, stage
 
 DATASET = {
     "dataset": "scikit-learn/breast-cancer-wisconsin",
@@ -221,8 +223,12 @@ def make_agent(args):
     if args.training_mode == "sklearn":
         return None
     if args.agent == "tools":
-        return ClaudeToolAgent(model=args.model, enable_python=args.enable_python)
-    return ClaudeAgent(model=args.model)
+        return ClaudeToolAgent(
+            model=args.model,
+            enable_python=args.enable_python,
+            verbose=not getattr(args, "quiet", False),
+        )
+    return ClaudeAgent(model=args.model, verbose=not getattr(args, "quiet", False))
 
 
 def classification_metrics(model, X, y):
@@ -247,8 +253,12 @@ def classification_metrics(model, X, y):
 
 def run_experiment(args):
     """Fit the selected training mode; inspect the held-out test set only after fitting."""
-    data = load_dataset(cache_dir=args.cache_dir, csv_path=args.csv, offline=args.offline)
-    prepared = prepare_data(data, args.seed)
+    verbose = not getattr(args, "quiet", False)
+    with stage("Download/load and verify dataset", enabled=verbose):
+        data = load_dataset(cache_dir=args.cache_dir, csv_path=args.csv, offline=args.offline)
+    with stage("Split and preprocess data", enabled=verbose):
+        prepared = prepare_data(data, args.seed)
+    log(f"Dataset ready: {len(data.y)} rows; mode={args.training_mode}", enabled=verbose)
     scoring = "neg_log_loss"
     feature_note = ", ".join(prepared["feature_names"])
     target_note = "diagnosis: B=benign, M=malignant"
@@ -270,65 +280,88 @@ def run_experiment(args):
         "scoring": scoring,
         "task": task_text,
     }
-    model = MLPClassifier(**parameters).fit(
-        prepared["X_train"], prepared["y_train"], X_val=prepared["X_val"], y_val=prepared["y_val"]
+    original_agent = parameters["agent"]
+    recorder = ExperimentRecorder(
+        getattr(args, "artifact_dir", None) or Path("artifacts/binary_classification/runs"),
+        configuration=vars(args),
+        dataset=data.source,
+        source_file=__file__,
     )
-
-    def evaluate(fitted):
-        return classification_metrics(fitted, prepared["X_test"], prepared["y_test"])
-
-    dummy = DummyClassifier(strategy="prior").fit(prepared["X_train"], prepared["y_train"])
-    report = {
-        "task": "binary_classification",
-        "dataset": data.source,
-        "data": {
-            "labeled_rows": len(data.y),
-            "raw_features": len(data.feature_names),
-            "transformed_features": len(prepared["feature_names"]),
-            "missing_feature_values": data.missing_feature_values,
-            "dropped_missing_targets": data.dropped_missing_targets,
-            "split_sizes": {key: len(indices) for key, indices in prepared["indices"].items()},
-        },
-        "configuration": {
-            "training_mode": model.training_mode_,
-            "seed": args.seed,
-            "hidden_units": args.hidden_units,
-            "solver": args.solver,
-            "max_iter": args.max_iter,
-            "max_trials": args.max_trials,
-            "agent": None if model.agent is None else type(model.agent).__name__,
-            "share_training_examples": args.share_training_examples,
-            "max_training_examples": args.max_training_examples,
-        },
-        "validation": {
-            "scoring": scoring,
-            "target_space": "class probabilities",
-            "initial_score": model.baseline_score_,
-            "selected_score": model.best_score_,
-            "trials": [asdict(trial) for trial in model.history_],
-        },
-        "gradient_iterations": model.n_iter_,
-        "test": evaluate(model),
-        "dummy_test": evaluate(dummy),
-        "versions": {
-            "python": platform.python_version(),
-            "numpy": np.__version__,
-            "sklearn": sklearn.__version__,
-            "aklearn": __version__,
-        },
-    }
-    if args.compare_baseline:
-        baseline_parameters = {
-            **parameters,
-            "agent": None,
-            "training_mode": "sklearn",
-            "share_training_examples": False,
-        }
-        baseline = MLPClassifier(**baseline_parameters).fit(
-            prepared["X_train"], prepared["y_train"]
+    parameters["agent"] = recorder.wrap_agent(original_agent)
+    try:
+        recorder.save_data(data, prepared)
+        baseline = None
+        model = MLPClassifier(**parameters).fit(
+            prepared["X_train"],
+            prepared["y_train"],
+            X_val=prepared["X_val"],
+            y_val=prepared["y_val"],
         )
-        report["sklearn_reference_test"] = evaluate(baseline)
-    return report
+
+        def evaluate(fitted):
+            return classification_metrics(fitted, prepared["X_test"], prepared["y_test"])
+
+        dummy = DummyClassifier(strategy="prior").fit(prepared["X_train"], prepared["y_train"])
+        report = {
+            "task": "binary_classification",
+            "dataset": data.source,
+            "data": {
+                "labeled_rows": len(data.y),
+                "raw_features": len(data.feature_names),
+                "transformed_features": len(prepared["feature_names"]),
+                "missing_feature_values": data.missing_feature_values,
+                "dropped_missing_targets": data.dropped_missing_targets,
+                "split_sizes": {key: len(indices) for key, indices in prepared["indices"].items()},
+            },
+            "configuration": {
+                "training_mode": model.training_mode_,
+                "seed": args.seed,
+                "hidden_units": args.hidden_units,
+                "solver": args.solver,
+                "max_iter": args.max_iter,
+                "max_trials": args.max_trials,
+                "agent": None if original_agent is None else type(original_agent).__name__,
+                "share_training_examples": args.share_training_examples,
+                "max_training_examples": args.max_training_examples,
+            },
+            "validation": {
+                "scoring": scoring,
+                "target_space": "class probabilities",
+                "initial_score": model.baseline_score_,
+                "selected_score": model.best_score_,
+                "trials": [asdict(trial) for trial in model.history_],
+            },
+            "gradient_iterations": model.n_iter_,
+            "test": evaluate(model),
+            "dummy_test": evaluate(dummy),
+            "versions": {
+                "python": platform.python_version(),
+                "numpy": np.__version__,
+                "sklearn": sklearn.__version__,
+                "aklearn": __version__,
+            },
+        }
+        if args.compare_baseline:
+            baseline_parameters = {
+                **parameters,
+                "agent": None,
+                "training_mode": "sklearn",
+                "share_training_examples": False,
+            }
+            baseline = MLPClassifier(**baseline_parameters).fit(
+                prepared["X_train"], prepared["y_train"]
+            )
+            report["sklearn_reference_test"] = evaluate(baseline)
+        report["artifacts"] = str(recorder.path.resolve())
+        with stage("Save reusable model and experiment records", enabled=verbose):
+            recorder.finish(
+                model, prepared, data.feature_names, report, baseline=baseline, dummy=dummy
+            )
+        log(f"Model bundle saved: {recorder.path}", enabled=verbose)
+        return report
+    except BaseException as error:
+        recorder.fail(error)
+        raise
 
 
 def build_parser():
@@ -337,6 +370,9 @@ def build_parser():
     )
     parser.add_argument(
         "--training-mode", choices=("sklearn", "hybrid", "agent_only"), default="sklearn"
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", help="Disable progress and SDK event summaries."
     )
     parser.add_argument("--agent", choices=("claude", "tools"), default="claude")
     parser.add_argument(
@@ -372,6 +408,9 @@ def build_parser():
         action="store_true",
         help="Also train a separate sklearn MLP reference.",
     )
+    parser.add_argument(
+        "--artifact-dir", type=Path, help="Parent directory for unique complete run bundles."
+    )
     parser.add_argument("--output", type=Path, help="Optional JSON metrics report path.")
     parser.add_argument(
         "--download-only",
@@ -399,12 +438,14 @@ def main():
         )
         print(f"{source['dataset']}: {path} (verified SHA-256 {source['sha256']})")
         return
-    report = run_experiment(args)
+    with stage("Run experiment and evaluate held-out test data", enabled=not args.quiet):
+        report = run_experiment(args)
     text = json.dumps(report, indent=2, allow_nan=False)
     print(text)
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(text + "\n")
+        log(f"Report saved: {args.output}", enabled=not args.quiet)
 
 
 if __name__ == "__main__":

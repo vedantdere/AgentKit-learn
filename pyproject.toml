@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [{name = "Wave Code"}]
-dependencies = ["numpy>=1.24", "scikit-learn>=1.7,<1.10"]
+dependencies = ["numpy>=1.24", "scikit-learn>=1.7,<1.10", "joblib>=1.2"]
 classifiers = ["Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Topic :: Scientific/Engineering :: Artificial Intelligence"]
 
 [project.optional-dependencies]

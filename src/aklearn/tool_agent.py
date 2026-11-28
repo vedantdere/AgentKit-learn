@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .claude import ClaudeAgent, _validate_timeout
+from .progress import SDKRenderer, stage
 from .sandbox import DockerMathExecutor
 from .tools import TOOL_DESCRIPTIONS, TOOL_SCHEMAS, WeightToolSession, _positive
 
@@ -29,7 +30,7 @@ TOOL_PROMPT = (
 )
 
 
-def create_weight_tool_server(session):
+def create_weight_tool_server(session, *, verbose=True, tool_callback=None):
     """Register only scoped tools; never SDK Bash, Read, or unrestricted host execution."""
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
@@ -38,14 +39,28 @@ def create_weight_tool_server(session):
 
         def make_handler(tool_name):
             async def handler(arguments):
+                success = False
                 try:
-                    result = await asyncio.to_thread(session.call, tool_name, **arguments)
+                    with stage(f"Tool {tool_name}", enabled=verbose):
+                        result = await asyncio.to_thread(session.call, tool_name, **arguments)
                     text = json.dumps(result, allow_nan=False)
-                    return {"content": [{"type": "text", "text": text}]}
+                    response = {"content": [{"type": "text", "text": text}]}
+                    success = True
                 except Exception as error:  # noqa: BLE001 - redact failures at the tool boundary.
-                    # Never echo raw program output, provider errors or arbitrary host paths.
                     message = str(error) if type(error) is ValueError else type(error).__name__
-                    return {"is_error": True, "content": [{"type": "text", "text": message}]}
+                    result = {"error_type": type(error).__name__}
+                    response = {"is_error": True, "content": [{"type": "text", "text": message}]}
+                if tool_callback is not None:
+                    tool_callback(
+                        {
+                            "tool": tool_name,
+                            "arguments": arguments,
+                            "result": result,
+                            "success": success,
+                        },
+                        session.snapshot(),
+                    )
+                return response
 
             return handler
 
@@ -73,8 +88,18 @@ class ClaudeToolAgent(ClaudeAgent):
         enable_python=False,
         python_image="aklearn-math:local",
         python_timeout=10,
+        verbose=True,
+        event_callback=None,
+        tool_callback=None,
     ):
-        super().__init__(model=model, timeout=timeout, max_parameters=max_parameters)
+        super().__init__(
+            model=model,
+            timeout=timeout,
+            max_parameters=max_parameters,
+            verbose=verbose,
+            event_callback=event_callback,
+        )
+        self.tool_callback = tool_callback
         self.max_tool_calls = max_tool_calls
         self.max_forward_calls = max_forward_calls
         self.max_read_values = max_read_values
@@ -123,15 +148,22 @@ class ClaudeToolAgent(ClaudeAgent):
             ),
         }
 
+        renderer = SDKRenderer(verbose=self.verbose, callback=self.event_callback)
+
         async def run():
             with TemporaryDirectory(prefix="aklearn-tools-") as directory:
                 options = ClaudeAgentOptions(
                     model=self.model,
+                    include_partial_messages=True,
                     system_prompt=TOOL_PROMPT,
                     tools=[],
                     allowed_tools=[f"mcp__aklearn__{name}" for name in TOOL_SCHEMAS],
                     setting_sources=[],
-                    mcp_servers={"aklearn": create_weight_tool_server(session)},
+                    mcp_servers={
+                        "aklearn": create_weight_tool_server(
+                            session, verbose=self.verbose, tool_callback=self.tool_callback
+                        )
+                    },
                     strict_mcp_config=True,
                     cwd=directory,
                     output_format={
@@ -157,6 +189,7 @@ class ClaudeToolAgent(ClaudeAgent):
 
                 finished = False
                 async for message in query(prompt=prompt(), options=options):
+                    renderer(message)
                     if isinstance(message, ResultMessage):
                         if message.is_error or message.subtype != "success":
                             raise RuntimeError(
@@ -168,10 +201,15 @@ class ClaudeToolAgent(ClaudeAgent):
                 return session.snapshot()
 
         try:
-            if self.timeout is None:
-                return await run()
-            return await asyncio.wait_for(run(), timeout=self.timeout)
+            with stage(
+                f"Claude tool proposal {request.trial} (model={self.model or 'SDK default'})",
+                enabled=self.verbose,
+            ):
+                if self.timeout is None:
+                    return await run()
+                return await asyncio.wait_for(run(), timeout=self.timeout)
         finally:
+            renderer.finish()
             self.last_exports_ = dict(session.exports)
             self.last_tool_history_ = list(session.history)
 

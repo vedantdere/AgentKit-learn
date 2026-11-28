@@ -4,6 +4,10 @@ A Wave Code open-source experiment in **agent-guided neural-network weights**, b
 
 Use the familiar sklearn MLP API, then opt into an agent powered by the **official Claude Agent SDK**. Inspired by [Weight-Space Programming](https://rikiyat.github.io/blog/weight-space-programming/), users can choose ordinary sklearn training, training followed by agent refinement, or agent-only weight generation from random initialization. It does not generate entire LLM checkpoints or guarantee improved accuracy.
 
+Already have a trained MLP? See [refine supplied weights](#public-api-refine-supplied-weights)
+for the Python API, or [refine a saved checkpoint](#improve-an-existing-checkpoint-without-retraining-sklearn)
+for complete saved experiment bundles.
+
 ## Install locally
 
 Python 3.10+, scikit-learn 1.7–1.9.
@@ -33,7 +37,8 @@ python examples/multiclass_classification/train.py
 python examples/regression/train.py
 ```
 
-Defaults use sklearn mode without model calls. The official `huggingface_hub` library downloads CSVs at pinned revisions into its external cache; checksums are verified and no data is kept in the repository. Each example also supports hybrid/agent-only modes, opt-in training samples, tool agents, offline CSV input and JSON reports. See the [examples guide](examples/README.md) for setup and evaluation details.
+Defaults use sklearn mode without model calls. The official `huggingface_hub` library downloads CSVs at pinned revisions into its external cache; checksums are verified and datasets are not committed to Git. Complete run bundles
+also save parsed data under the ignored `artifacts/` directory. Each example also supports hybrid/agent-only modes, opt-in training samples, tool agents, offline CSV input and JSON reports. See the [examples guide](examples/README.md) for setup and evaluation details.
 
 ## Replace the MLP import
 
@@ -294,6 +299,262 @@ Run the opt-in Claude example (makes model requests):
 ```bash
 python examples/claude_refinement.py --training-mode agent_only --share-training-examples --max-training-examples 16
 ```
+
+## Saved models and complete experiment bundles
+
+The binary classification, multiclass classification and regression scripts now
+save a unique run directory automatically, even without `--output`. The default is
+`artifacts/<task>/runs/<UTC timestamp>-<unique ID>/`. Use `--artifact-dir /path/to/runs`
+to choose another parent directory. `--output` still writes the convenience metrics
+JSON; the report's `artifacts` field points to the complete run. Existing run folders
+are never reused or overwritten.
+
+Each successful run includes:
+
+| File | Contents |
+| --- | --- |
+| `model.joblib` | Final selected MLP plus fitted preprocessing, feature order and optional target scaler |
+| `weights.npz`, `weights.json` | Final selected weight matrices and bias vectors |
+| `architecture.json`, `model-parameters.json` | Layer sizes, activation functions, class order, selected trial and estimator configuration |
+| `metrics.json`, `trials.json` | Test metrics, validation scores, acceptance/rejection decisions and errors |
+| `data.npz`, `schema.json` | Parsed raw features/targets, prepared splits, exact split indices and feature names |
+| `checkpoints/` | Each proposal's input request, starting weights, candidate weights, each tool call’s arguments/results and weight snapshot, tool history and any tool exports |
+| `sdk-events.jsonl` | Original SDK events received during proposals, including partial text/tool events when provided |
+| `sklearn-reference.joblib`, `sklearn-reference-weights.npz` | Separate reference model when `--compare-baseline` is enabled |
+| `dummy.joblib` | Fitted dummy comparator with matching preprocessing |
+| `train.py`, `source/` | Example script and current aklearn Python source snapshot, including uncommitted changes |
+| `run.json`, `runtime.json`, `dependencies.json`, `requirements.txt` | Configuration, dataset identity/hash, timestamps, run status, source commit when available and installed versions |
+| `manifest.json`, `README.txt` | File checksums, format version and loading instructions |
+
+Before each agent proposal, the request and starting weights are written to disk.
+Returned candidates are saved before validation, so rejected candidates remain
+inspectable. `trials.json` identifies accepted trials; only `model.joblib` and the
+root weight files represent the final selected model. Failed runs retain written
+records and a `failure.json`; an interrupted process may leave status `running`
+and no completed manifest. Candidate NPZ files require the matching fitted bundle for preprocessing and
+architecture. The refinement command below starts a new agent run, rather than
+resuming a partially executed SDK session.
+
+Load a completed bundle without LiteLLM, API keys, Docker or another agent call:
+
+```python
+from pathlib import Path
+import numpy as np
+from aklearn.artifacts import load_bundle
+
+run = Path("artifacts/binary_classification/runs/YOUR_RUN_DIRECTORY")
+model = load_bundle(run, trusted=True)
+with np.load(run / "data.npz", allow_pickle=False) as data:
+    raw_rows = data["X"][:5]
+print(model.predict(raw_rows))
+print(model.predict_proba(raw_rows))  # classification only
+```
+
+For new inputs, supply a 2D raw feature array in `schema.json` order, or a DataFrame
+with the raw feature names. The bundle applies the saved imputer/scaler/encoder;
+do not preprocess twice. Regression bundles return predictions in original target
+units. On another machine, match the recorded Python/sklearn/NumPy versions and
+install aklearn (the captured `source/` can be installed with `pip install ./source`
+when its project files are present). `requirements.txt` records installed versions
+without copying environment variables, credential files or editable installation
+URLs. Reproducing an LLM run exactly is not guaranteed even with the same seed.
+
+Joblib uses pickle and can execute code: load only trusted artifacts with
+`trusted=True`. The loader checks the manifest before deserialization; checksums
+detect corruption, not a malicious bundle author. Run folders contain the parsed
+dataset and raw SDK/tool records, potentially including sensitive shared content.
+They are ignored by Git; review contents and dataset licensing before sharing.
+SDK events do not expose provider-hidden internals; no events from previous runs
+can be reconstructed. These bundles are currently produced by the dataset examples;
+custom library workflows can use `ExperimentRecorder` explicitly.
+
+## Public API: refine supplied weights
+
+Use `refine_weights` directly with any **fitted sklearn or aklearn MLPClassifier /
+MLPRegressor**. It returns a `RefinementResult` containing a separate fitted model,
+selected `WeightSnapshot`, initial/best validation scores and trial history. The
+original estimator remains unchanged and no `fit()` or solver is called.
+
+```python
+import os
+from aklearn import ClaudeToolAgent, refine_weights
+
+# fitted_mlp is your existing fitted sklearn/aklearn MLP.
+# X_val and optional X_train must already use its fitted preprocessing.
+result = refine_weights(
+    fitted_mlp,
+    weights={
+        "coefs": [w.tolist() for w in fitted_mlp.coefs_],
+        "intercepts": [b.tolist() for b in fitted_mlp.intercepts_],
+    },
+    agent=ClaudeToolAgent(model=os.environ["AKLEARN_MODEL"], enable_python=True),
+    X_val=X_val,
+    y_val=y_val,
+    scoring="neg_log_loss",  # regression: e.g. neg_mean_squared_error
+    max_trials=3,
+    task="Improve probability predictions while preserving the network architecture.",
+)
+print(result.baseline_score, result.best_score)
+print(result.history)
+refined_model = result.model
+predictions = refined_model.predict(X_test)
+```
+
+Supported `weights` values are `WeightSnapshot`, a dictionary with exactly `coefs`
+and `intercepts`, or a JSON/NPZ file path. `weights=None` uses the estimator's current
+weights. NPZ files use `coefs_0`, `intercepts_0`, etc.; JSON uses the dictionary format.
+To pass a weight file directly:
+
+```python
+result = refine_weights(
+    fitted_mlp,
+    weights="weights.npz",  # or "weights.json" / a WeightSnapshot
+    agent=agent,
+    X_val=X_val,
+    y_val=y_val,
+    scoring="neg_log_loss",
+)
+
+# Save the selected weights and biases as portable JSON.
+import json
+from pathlib import Path
+
+Path("refined-weights.json").write_text(
+    json.dumps(result.weights.to_dict(), indent=2), encoding="utf-8"
+)
+```
+
+The JSON contains weights and biases only. Keep the fitted model architecture,
+class mapping and preprocessing alongside it for later inference.
+
+To share sampled training examples, explicitly add `share_training_examples=True`,
+`X_train=X_train`, `y_train=y_train` and `max_training_examples=16`. Validation data
+is used only by the host scorer, never included in agent requests. Callers must
+supply independent training/validation partitions. Higher scores are better;
+`min_improvement` sets the acceptance margin. `on_agent_error="raise"` is the default;
+`"skip"` records failed trials and continues. Shape/dtype/finite checks apply before
+weight replacement. The returned model preserves its original estimator type;
+`additional_gradient_iterations` is zero.
+
+Weights alone cannot specify feature meanings, class labels or preprocessing:
+the fitted estimator provides that context, and the caller supplies data in the
+same input/target space. This API does not fit or save a preprocessor. Use the result
+for inference; optimizer state is not rebuilt for continuing `partial_fit` after
+weight edits. Save your preprocessing alongside the result if persisting it.
+For automatic full run recording using saved bundles, use the public
+`from aklearn import refine_checkpoint` API described next; it delegates weight
+selection to the same `refine_weights` implementation.
+
+## Improve an existing checkpoint without retraining sklearn
+
+The same feature is directly available in Python:
+
+```python
+import os
+from aklearn import ClaudeToolAgent, refine_checkpoint
+
+report = refine_checkpoint(
+    "path/to/run/sklearn-reference.joblib",
+    weights="path/to/run/sklearn-reference-weights.npz",  # optional override
+    agent=ClaudeToolAgent(model=os.environ["AKLEARN_MODEL"], enable_python=True),
+    trusted=True,  # only for a bundle you trust
+    max_trials=3,
+    share_training_examples=True,
+    artifact_dir="artifacts/refinements",
+)
+print(report["validation"])
+print(report["artifacts"])  # new complete bundle; original files stay unchanged
+```
+
+This API returns a metrics/report dictionary and saves a new complete run.
+`refine_weights` returns an in-memory `RefinementResult` instead.
+Install `aklearn[claude]`, configure SDK/LiteLLM authentication and build the Docker
+math image before using `enable_python=True`.
+
+Use `examples/refine_checkpoint.py` to pass saved weights to the Claude tool agent.
+It loads a trusted completed run, reuses its fitted preprocessing and exact data
+splits, and edits copies of its current weights. It never calls `fit()` or initializes
+a new MLP. For the sklearn reference produced by `--compare-baseline`:
+
+```bash
+source .venv/bin/activate
+source .env.local
+RUN="artifacts/binary_classification/runs/YOUR_RUN_DIRECTORY"
+python examples/refine_checkpoint.py \
+  --checkpoint "$RUN/sklearn-reference.joblib" \
+  --weights "$RUN/sklearn-reference-weights.npz" \
+  --trust-checkpoint \
+  --model "$AKLEARN_MODEL" \
+  --enable-python \
+  --share-training-examples --max-training-examples 16 \
+  --max-trials 3
+```
+
+`--weights` is optional: without it, the command uses the weights inside the chosen
+joblib model. To improve the agent's selected final model instead, use
+`--checkpoint "$RUN/model.joblib"` without the sklearn weight override. Do not mix
+NPZ files from unrelated runs: matching shapes alone do not establish that feature
+order, preprocessing or class mappings match.
+
+Weights alone cannot reproduce predictions without the architecture, fitted
+preprocessing and class/target mapping; hence the accompanying bundle is required.
+This also works for the multiclass and regression bundles. Test data is evaluated
+after all proposals and is not sent to the agent. Only improvements in the stored
+validation objective are accepted, not necessarily in test accuracy. Repeated
+selection against the same validation set can overfit it.
+
+Results go to a unique `refinements/` run directory by default (or use
+`--artifact-dir`). The original checkpoint remains unchanged. The report records
+`parent_checkpoint`, `additional_gradient_iterations: 0`, scores and saved artifact
+path. Inherited `gradient_iterations` counts belong to the parent training, not to
+this agent refinement. Docker must be running with the built math image when
+`--enable-python` is used. This command makes model requests.
+
+## Live progress and agent events
+
+`ClaudeAgent` and `ClaudeToolAgent` default to `verbose=True`. They request partial
+Claude Agent SDK messages and render text deltas continuously as an `Assistant ›` response, with proposal timing, tool
+start/completion, initial validation scores, and each trial's accepted/rejected
+score. Final SDK events report turn count and cost when supplied by the provider.
+This adds no SDK token, turn, spending or timeout limit.
+
+All three dataset examples show dataset loading/verification, preprocessing and
+experiment progress by default. Interactive terminals get an animated loader
+with elapsed time; redirected logs use plain stage messages. Progress goes to
+stderr so the JSON report on stdout remains usable. For example:
+
+```bash
+source .env.local  # your local LiteLLM configuration, if configured
+python examples/binary_classification/train.py \
+  --training-mode agent_only --agent tools --model "$AKLEARN_MODEL" \
+  --share-training-examples --compare-baseline \
+  --output artifacts/binary_classification/agent_only.json
+```
+
+Use `--quiet` on a dataset example or `verbose=False` on either agent to suppress
+progress. sklearn's own estimator `verbose` parameter retains its original default
+and meaning; normal sklearn-only library usage stays quiet.
+
+The renderer avoids per-delta event-name spam and suppresses duplicate completed
+assistant messages. Providers without partial text events fall back to completed
+text. Loaders pause while text is streaming, and terminal control sequences in
+model text are filtered.
+
+Tool arguments/results, raw prompts and thinking/signature blocks are not dumped.
+Assistant text is displayed as generated and can contain information from the
+shared training examples or weights; treat saved terminal logs accordingly. To consume the full SDK stream in your own UI, pass a synchronous
+callback; it receives each original SDK message, including partial deltas:
+
+```python
+from aklearn import ClaudeToolAgent
+
+agent = ClaudeToolAgent(model="your-litellm-model", event_callback=on_sdk_event)
+# Define on_sdk_event(message) in your application before constructing the agent.
+```
+
+The callback runs inline: keep it fast, and handle any sensitive content before
+saving or displaying raw events. Callback exceptions propagate through the normal
+agent error policy. No raw event history is accumulated by the adapter.
 
 ## How agent refinement works
 

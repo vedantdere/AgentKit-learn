@@ -8,6 +8,7 @@ from dataclasses import asdict
 from numbers import Real
 from tempfile import TemporaryDirectory
 
+from .progress import SDKRenderer, stage
 from .weights import WeightSnapshot
 
 SYSTEM_PROMPT = (
@@ -62,7 +63,11 @@ class ClaudeAgent:
     No credentials are stored in estimator parameters. Each proposal uses a fresh session.
     """
 
-    def __init__(self, *, model=None, timeout=None, max_parameters=4096):
+    def __init__(
+        self, *, model=None, timeout=None, max_parameters=4096, verbose=True, event_callback=None
+    ):
+        self.verbose = verbose
+        self.event_callback = event_callback
         self.model = model
         self.timeout = timeout
         self.max_parameters = max_parameters
@@ -104,11 +109,14 @@ class ClaudeAgent:
             allow_nan=False,
         )
 
+        renderer = SDKRenderer(verbose=self.verbose, callback=self.event_callback)
+
         async def run():
             # Empty working directory and explicit settings avoid loading project instructions.
             with TemporaryDirectory(prefix="aklearn-") as directory:
                 options = ClaudeAgentOptions(
                     model=self.model,
+                    include_partial_messages=True,
                     system_prompt=SYSTEM_PROMPT,
                     tools=[],
                     allowed_tools=[],
@@ -120,6 +128,7 @@ class ClaudeAgent:
                 )
                 output = None
                 async for message in query(prompt=prompt, options=options):
+                    renderer(message)
                     if isinstance(message, ResultMessage):
                         if message.is_error or message.subtype != "success":
                             raise RuntimeError(
@@ -130,6 +139,13 @@ class ClaudeAgent:
                     raise ValueError("Claude Agent SDK returned no structured weight proposal.")
                 return WeightSnapshot.from_dict(output)
 
-        if self.timeout is None:
-            return await run()
-        return await asyncio.wait_for(run(), timeout=self.timeout)
+        try:
+            with stage(
+                f"Claude proposal {request.trial} (model={self.model or 'SDK default'})",
+                enabled=self.verbose,
+            ):
+                if self.timeout is None:
+                    return await run()
+                return await asyncio.wait_for(run(), timeout=self.timeout)
+        finally:
+            renderer.finish()

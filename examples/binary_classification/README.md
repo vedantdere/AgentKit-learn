@@ -93,3 +93,41 @@ python examples/binary_classification/train.py --csv /path/to/breast_cancer.csv 
 Required: `diagnosis` with B/M labels and the same 30 measurement column names. Additional columns are ignored. Missing numeric feature values are imputed using training rows. The script checks required columns and labels instead of guessing a target.
 
 See the [shared examples guide](../README.md) for data integrity, all flags, split methodology and experimental limitations. Source: [train.py](train.py).
+
+## Live progress
+
+Progress and continuous Claude SDK assistant text are enabled by default, with terminal
+loaders, elapsed time, tool execution and validation acceptance/rejection. Logs go
+to stderr; the JSON report remains on stdout. Add `--quiet` to disable progress.
+Raw prompts and tool payloads are omitted. Generated assistant text may refer to
+shared training data, so handle terminal logs accordingly.
+Use the agent's `event_callback` API when integrating the complete SDK stream into
+your own interface.
+
+## Reuse a saved model
+
+Every new run automatically saves a unique directory under
+`artifacts/binary_classification/runs/`. Set `--artifact-dir /path/to/runs` to change the parent.
+The console and report show the exact path. The `--output` JSON remains a metrics
+report; the run directory also includes the actual model, fitted preprocessing,
+weights, data splits, trial candidates, SDK events, dependency versions and source.
+See the root README for the complete file inventory and failure behavior.
+
+```python
+from pathlib import Path
+import numpy as np
+from aklearn.artifacts import load_bundle
+
+run = Path("artifacts/binary_classification/runs/YOUR_RUN_DIRECTORY")
+model = load_bundle(run, trusted=True)  # only load artifacts you trust
+with np.load(run / "data.npz", allow_pickle=False) as saved:
+    raw_rows = saved["X"][:5]
+print(model.predict(raw_rows))
+```
+
+Pass raw feature values in `schema.json` order, without applying preprocessing
+again. Use model.predict_proba(raw_rows) for class probabilities.
+Inference needs no agent/API calls. Use the recorded dependency versions on another
+machine. The folders contain parsed dataset rows and raw SDK records: review
+before sharing, and do not load untrusted joblib files. Earlier metrics-only runs
+cannot be converted into trained bundles; rerun the example to save its weights.
