@@ -16,6 +16,9 @@ classifiers = ["Development Status :: 3 - Alpha", "Programming Language :: Pytho
 [project.optional-dependencies]
 examples = ["huggingface-hub>=0.27,<2"]
 claude = ["claude-agent-sdk>=0.1.81,<0.2", "mcp>=1.19,<2"]
+wandb = ["wandb>=0.20,<1"]
+tensorboard = ["tensorboardX>=2.6,<3", "tensorboard>=2.15,<3"]
+tracking = ["wandb>=0.20,<1", "tensorboardX>=2.6,<3", "tensorboard>=2.15,<3"]
 dev = ["pytest>=8", "build>=1.2", "ruff>=0.8"]
 
 [tool.setuptools.packages.find]

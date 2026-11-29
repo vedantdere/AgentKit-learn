@@ -92,3 +92,14 @@ python examples/binary_classification/train.py --help
 Each script independently supports these controls: `--hidden-units` (default 4), `--solver` (default lbfgs), `--max-iter` (500 gradient iterations), `--max-trials` (2 agent proposals), `--seed`, `--max-training-examples`, `--csv`, `--cache-dir`, `--offline`, `--output` and `--compare-baseline`.
 
 For the implementation, open the `train.py` in the example you want to copy. The small [linear recovery](linear_recovery.py) and [tool programming](tool_programming.py) examples remain available as deterministic interface demonstrations.
+
+## Optional experiment tracking
+
+All dataset scripts and `examples/refine_checkpoint.py` accept
+`--tracking none|wandb|tensorboard|both` (default `none`). Install the relevant
+`aklearn[wandb]`, `aklearn[tensorboard]` or combined `aklearn[tracking]` extra.
+Use `--wandb-mode offline` for local W&B runs, `--tracking-dir` for log storage,
+and `--wandb-project`, `--wandb-entity`, `--run-name` for W&B preferences.
+View local events with `tensorboard --logdir artifacts/tracking --port 6006`.
+Tracking sends aggregate metrics, not saved datasets/model bundles or raw agent
+messages. See the root README for the Python context API and backend behavior.

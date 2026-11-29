@@ -157,3 +157,13 @@ Compare `test` and `sklearn_reference_test` in the agent report. Their
 dataset, architecture and solver settings identical when comparing separate runs.
 Unique complete run bundles are still saved automatically. Earlier nested-CV
 reports are not comparable to this evaluation and should not be used here.
+
+## Tracking preferences
+
+Append `--tracking tensorboard`, `--tracking wandb`, or `--tracking both` to enable
+optional logging. Use `--tracking none` (the default) to disable it. Install the
+matching optional package extra first; W&B supports `--wandb-mode offline` for local
+logging, and online mode requires your own W&B authentication. Tracker files go to
+unique subdirectories under `artifacts/tracking` unless `--tracking-dir` is set.
+Run `tensorboard --logdir artifacts/tracking --port 6006` for the local viewer.
+Model bundles and JSON reports are saved independently of tracker preferences.

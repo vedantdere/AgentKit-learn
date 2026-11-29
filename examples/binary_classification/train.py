@@ -33,6 +33,7 @@ from aklearn import ClaudeAgent, ClaudeToolAgent, __version__
 from aklearn.artifacts import ExperimentRecorder
 from aklearn.neural_network import MLPClassifier
 from aklearn.progress import log, stage
+from aklearn.tracking import add_tracking_arguments, tracker_from_args
 
 DATASET = {
     "dataset": "scikit-learn/breast-cancer-wisconsin",
@@ -417,6 +418,7 @@ def build_parser():
         action="store_true",
         help="Download/verify this dataset without training.",
     )
+    add_tracking_arguments(parser)
     return parser
 
 
@@ -438,8 +440,12 @@ def main():
         )
         print(f"{source['dataset']}: {path} (verified SHA-256 {source['sha256']})")
         return
-    with stage("Run experiment and evaluate held-out test data", enabled=not args.quiet):
-        report = run_experiment(args)
+    with tracker_from_args(args) as tracker:
+        with stage("Run experiment and evaluate held-out test data", enabled=not args.quiet):
+            report = run_experiment(args)
+        tracker.log_report(report)
+        if tracker.path is not None:
+            log(f"Tracking logs: {tracker.path}", enabled=not args.quiet)
     text = json.dumps(report, indent=2, allow_nan=False)
     print(text)
     if args.output is not None:

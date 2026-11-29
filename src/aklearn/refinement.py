@@ -30,6 +30,7 @@ from ._examples import sample_training_examples
 from .agents import TrialResult, WeightRequest
 from .artifacts import ExperimentRecorder, load_bundle
 from .progress import log
+from .tracking import track_trial, tracked_training
 from .weights import WeightSnapshot
 
 
@@ -66,6 +67,7 @@ def _starting_weights(weights, estimator):
     )
 
 
+@tracked_training
 def refine_weights(
     estimator,
     *,
@@ -134,6 +136,7 @@ def refine_weights(
         raise ValueError("Initial validation score must be finite")
     selected.baseline_score_ = selected.best_score_ = initial
     selected.history_ = [TrialResult(0, initial, True)]
+    track_trial(0, initial, True, initial)
     examples = None
     if share_training_examples:
         if X_train is None or y_train is None:
@@ -191,8 +194,10 @@ def refine_weights(
                 f"{'accepted' if accepted else 'rejected'}",
                 enabled=verbose,
             )
+            track_trial(trial, score, accepted, selected.best_score_)
         except Exception as error:
             selected.history_.append(TrialResult(trial, None, False, type(error).__name__))
+            track_trial(trial, None, False, selected.best_score_, error=True)
             if on_agent_error == "raise":
                 raise
     return RefinementResult(
