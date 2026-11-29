@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .claude import ClaudeAgent, _validate_timeout
+from .claude import ClaudeAgent, _validate_timeout, _wait_for_proposal
 from .progress import SDKRenderer, stage
 from .sandbox import DockerMathExecutor
 from .tools import TOOL_DESCRIPTIONS, TOOL_SCHEMAS, WeightToolSession, _positive
@@ -218,7 +218,7 @@ class ClaudeToolAgent(ClaudeAgent):
             ):
                 if self.timeout is None:
                     return await run()
-                return await asyncio.wait_for(run(), timeout=self.timeout)
+                return await _wait_for_proposal(run(), self.timeout)
         finally:
             renderer.finish()
             self.last_exports_ = dict(session.exports)

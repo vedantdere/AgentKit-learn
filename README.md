@@ -1,6 +1,14 @@
 # aklearn — agentKit Learn
 
-A Wave Code open-source experiment in **agent-guided neural-network weights**, built on scikit-learn. The repository folder remains `agentKit-learn`; the installable package and Python namespace are **`aklearn`**.
+**An open-source initiative by [Wave Code](https://thewavecode.com).**
+
+Wave Code conceived and initiated agentKit Learn and is the owner and maintainer
+of this repository. All funding required for this project has been sponsored by
+Wave Code.
+
+agentKit Learn explores **agent-guided neural-network weights**, built on
+scikit-learn. The repository folder remains `agentKit-learn`; the package and
+Python namespace are **`aklearn`**.
 
 Use the familiar sklearn MLP API, then opt into an agent powered by the **official Claude Agent SDK**. Inspired by [Weight-Space Programming](https://rikiyat.github.io/blog/weight-space-programming/), users can choose ordinary sklearn training, training followed by agent refinement, or agent-only weight generation from random initialization. It does not generate entire LLM checkpoints or guarantee improved accuracy.
 
@@ -11,6 +19,17 @@ for complete saved experiment bundles.
 For optional experiment logging, see [W&B and TensorBoard tracking](#optional-wb-and-tensorboard-tracking).
 Both are disabled by default and can be enabled independently.
 
+## Project status and community
+
+Using a coding assistant? See [AGENTS.md](AGENTS.md) for setup, testing and run
+commands shared by Codex, Claude Code and other agents. [CLAUDE.md](CLAUDE.md)
+points to the same guide.
+
+**The current 0.1.0 codebase is experimental alpha software. PyPI publication is
+planned for later.** See [CHANGELOG.md](CHANGELOG.md) for project changes, [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull requests,
+[SECURITY.md](SECURITY.md) for private vulnerability reporting, and
+[RELEASING.md](RELEASING.md) for future PyPI Trusted Publishing instructions.
+
 ## Install locally
 
 Python 3.10+, scikit-learn 1.7–1.9.
@@ -18,8 +37,8 @@ Python 3.10+, scikit-learn 1.7–1.9.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e '.[dev,claude]'
-pytest
+python -m pip install -e '.[dev,claude,examples]'
+python -m pytest
 python examples/linear_recovery.py
 ```
 

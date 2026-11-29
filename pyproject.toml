@@ -13,6 +13,12 @@ authors = [{name = "Wave Code"}]
 dependencies = ["numpy>=1.24", "scikit-learn>=1.7,<1.10", "joblib>=1.2"]
 classifiers = ["Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Topic :: Scientific/Engineering :: Artificial Intelligence"]
 
+[project.urls]
+Homepage = "https://github.com/vedantdere/AgentKit-learn"
+Repository = "https://github.com/vedantdere/AgentKit-learn"
+Issues = "https://github.com/vedantdere/AgentKit-learn/issues"
+Changelog = "https://github.com/vedantdere/AgentKit-learn/blob/develop/CHANGELOG.md"
+
 [project.optional-dependencies]
 examples = ["huggingface-hub>=0.27,<2"]
 claude = ["claude-agent-sdk>=0.1.81,<0.2", "mcp>=1.19,<2"]
