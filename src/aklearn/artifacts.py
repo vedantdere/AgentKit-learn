@@ -24,6 +24,10 @@ import sklearn
 
 
 def _json(value):
+    from .training_data import TrainingData
+
+    if isinstance(value, TrainingData):
+        return value.metadata()
     if is_dataclass(value):
         return _json(asdict(value))
     if isinstance(value, np.ndarray):
@@ -199,6 +203,7 @@ class ExperimentRecorder:
 
         class RecordingAgent:
             verbose = getattr(agent, "verbose", False)
+            allow_training_data_tools = getattr(agent, "allow_training_data_tools", False)
 
             def propose(self, request):
                 prefix = recorder.path / "checkpoints" / f"trial-{request.trial:04d}"

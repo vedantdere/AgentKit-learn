@@ -15,6 +15,7 @@ from .._examples import sample_training_examples
 from ..agents import TrialResult, WeightRequest
 from ..progress import log, stage
 from ..tracking import track_trial, tracked_training
+from ..training_data import TrainingData
 from ..weights import WeightSnapshot
 
 
@@ -142,6 +143,11 @@ class AgentRefinementMixin:
                 limit=self.max_training_examples,
                 random_state=self.random_state,
             )
+        training_data = (
+            TrainingData(X_train, y_train)
+            if getattr(self.agent, "allow_training_data_tools", False)
+            else None
+        )
         for trial in range(1, self.max_trials + 1):
             request = WeightRequest(
                 weights=self.get_weights(),
@@ -149,6 +155,7 @@ class AgentRefinementMixin:
                 trial=trial,
                 history=tuple(self.history_),
                 training_examples=deepcopy(examples),
+                training_data=training_data,
                 architecture={
                     "kind": "classifier" if classifier else "regressor",
                     "training_mode": mode,

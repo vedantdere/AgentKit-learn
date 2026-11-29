@@ -116,6 +116,9 @@ class WeightToolSession:
         self.max_exports = _positive(max_exports, "max_exports")
         self.architecture = deepcopy(request.architecture)
         self.examples = deepcopy(request.training_examples)
+        self.training_data = deepcopy(request.training_data)
+        self._training_cursor = 0
+        self._error_cache = None
         self._reference = copy_weights(request.weights)
         self._weights = copy_weights(request.weights)
         self._checkpoints = {"initial": copy_weights(request.weights)}
@@ -174,11 +177,171 @@ class WeightToolSession:
             "bias_shapes": [list(b.shape) for b in self._weights.intercepts],
             "checkpoint": self._current,
             "checkpoints": list(self._checkpoints),
+            "training_data_tools": self.training_data is not None,
+            "training_data": None if self.training_data is None else self.training_data.metadata(),
             "shared_training_rows": 0 if self.examples is None else len(self.examples["X"]),
             "tool_calls_remaining": self.max_tool_calls - self._calls,
             "forward_calls_remaining": self.max_forward_calls - self._forwards,
             "python_enabled": self.python_executor is not None,
         }
+
+    def _training(self):
+        if self.training_data is None:
+            raise ValueError(
+                "Training-data tools require allow_training_data_tools=True; no holdout access"
+            )
+        return self.training_data
+
+    def _page(self, indices, limit, offset=0):
+        data = self._training()
+        limit = _positive(limit, "limit")
+        if isinstance(offset, bool) or not isinstance(offset, Integral) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        target_width = 1 if data.y.ndim == 1 else data.y.shape[1]
+        if (
+            limit > self.max_forward_rows
+            or limit * (data.X.shape[1] + target_width + 5) > self.max_read_values
+        ):
+            raise ValueError(
+                "Requested training page exceeds row/value budgets; use a smaller limit"
+            )
+        selected = np.asarray(indices[offset : offset + limit], dtype=int)
+        return {
+            "partition": "training",
+            "total_matches": len(indices),
+            "rows": [
+                {"row_id": int(i), "X": x.tolist(), "y": np.asarray(y).tolist()}
+                for i, x, y in zip(selected, data.inputs(selected), data.y[selected])
+            ],
+            "next_offset": int(offset + len(selected))
+            if offset + len(selected) < len(indices)
+            else None,
+        }
+
+    def next_training_batch(self, batch_size=16, reset=False):
+        data = self._training()
+        if not isinstance(reset, bool):
+            raise TypeError("reset must be a boolean")
+        offset = 0 if reset else self._training_cursor
+        result = self._page(np.arange(len(data.y)), batch_size, offset)
+        self._training_cursor = offset + len(result["rows"])
+        return result
+
+    def query_training_data(self, filters=None, limit=16, offset=0):
+        data = self._training()
+        filters = [] if filters is None else filters
+        if not isinstance(filters, list) or len(filters) > 16:
+            raise ValueError("filters must contain at most 16 structured conditions")
+        mask = np.ones(len(data.y), dtype=bool)
+        operators = {
+            "eq": np.equal,
+            "ne": np.not_equal,
+            "gt": np.greater,
+            "ge": np.greater_equal,
+            "lt": np.less,
+            "le": np.less_equal,
+        }
+        for condition in filters:
+            if not isinstance(condition, dict) or set(condition) - {
+                "field",
+                "feature",
+                "op",
+                "value",
+            }:
+                raise ValueError("Invalid query condition")
+            op = condition.get("op")
+            if op not in operators or "value" not in condition:
+                raise ValueError("Query requires an allowed operator and value")
+            if condition.get("field") == "target":
+                if data.y.ndim != 1:
+                    raise ValueError("Target filtering currently requires one target per row")
+                values = data.y
+            elif condition.get("field") == "feature":
+                index = _index(condition.get("feature"), data.X.shape[1], "feature")
+                values = data.X[:, index]
+                values = (
+                    values.toarray().ravel()
+                    if hasattr(values, "toarray")
+                    else np.asarray(values).ravel()
+                )
+            else:
+                raise ValueError("field must be feature or target")
+            value = condition["value"]
+            if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+                raise TypeError("Query value must be a string or finite number")
+            if isinstance(value, (int, float)) and not np.isfinite(value):
+                raise ValueError("Query value must be finite")
+            try:
+                matched = operators[op](values, value)
+            except (TypeError, ValueError):
+                raise ValueError("Query value/operator does not match the column type") from None
+            mask &= matched
+        return self._page(np.flatnonzero(mask), limit, offset)
+
+    def inspect_training_errors(self, limit=16, offset=0, only_misclassified=False):
+        data = self._training()
+        if not isinstance(only_misclassified, bool):
+            raise TypeError("only_misclassified must be boolean")
+        self._page(np.empty(0, dtype=int), limit, offset)  # validate bounds before scanning
+        classifier = self.architecture.get("kind") == "classifier"
+        if only_misclassified and not classifier:
+            raise ValueError("only_misclassified applies only to classification")
+        if self._error_cache is None or self._error_cache[0] != self._current:
+            chunks = (len(data.y) + self.max_forward_rows - 1) // self.max_forward_rows
+            if chunks > self.max_forward_calls - self._forwards:
+                raise ValueError("Full training error scan exceeds remaining forward-call budget")
+            outputs = np.concatenate(
+                [
+                    self._forward(
+                        data.inputs(
+                            np.arange(start, min(start + self.max_forward_rows, len(data.y)))
+                        )
+                    )[-1]
+                    for start in range(0, len(data.y), self.max_forward_rows)
+                ]
+            )
+            if classifier:
+                classes = self.architecture["classes"]
+                probabilities = (
+                    np.column_stack([1 - outputs[:, 0], outputs[:, 0]])
+                    if outputs.shape[1] == 1
+                    else outputs
+                )
+                lookup = {str(c): i for i, c in enumerate(classes)}
+                try:
+                    actual = np.array([lookup[str(y)] for y in data.y])
+                except KeyError:
+                    raise ValueError("Training labels must match architecture classes") from None
+                indices = probabilities.argmax(axis=1)
+                errors = -np.log(np.clip(probabilities[np.arange(len(actual)), actual], 1e-15, 1))
+                predictions = np.asarray(classes)[indices]
+                wrong = indices != actual
+            else:
+                target = data.y.reshape(len(data.y), -1)
+                if outputs.shape != target.shape:
+                    raise ValueError("Training targets do not match regression outputs")
+                errors = np.mean((outputs - target) ** 2, axis=1)
+                predictions = outputs[:, 0] if outputs.shape[1] == 1 else outputs
+                wrong = None
+            if not np.isfinite(errors).all():
+                raise ValueError("Training error scan produced non-finite errors")
+            self._error_cache = (self._current, errors, predictions, wrong)
+        _, errors, predictions, wrong = self._error_cache
+        ordered = np.argsort(-errors, kind="stable")
+        if only_misclassified:
+            ordered = ordered[wrong[ordered]]
+        result = self._page(ordered, limit, offset)
+        for row in result["rows"]:
+            index = row["row_id"]
+            row.update(prediction=predictions[index].tolist(), error=float(errors[index]))
+            if classifier:
+                row["misclassified"] = bool(wrong[index])
+        result.update(
+            checkpoint=self._current,
+            error_metric="log_loss" if classifier else "mean_squared_error",
+            note="Errors are computed only on training rows, not validation or test performance.",
+        )
+        return result
 
     def _matrix(self, layer, tensor):
         layer = _index(layer, len(self._weights.coefs), "layer")
@@ -418,12 +581,40 @@ TOOL_SCHEMAS = {
         {"layer": INT, "X": INPUTS, "neurons": {"type": "array", "items": INT}}, ["layer"]
     ),
     "run_forward": _schema({"X": INPUTS}),
+    "next_training_batch": _schema({"batch_size": INT, "reset": {"type": "boolean"}}),
+    "query_training_data": _schema(
+        {
+            "filters": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "field": {"type": "string", "enum": ["feature", "target"]},
+                        "feature": INT,
+                        "op": {"type": "string", "enum": ["eq", "ne", "gt", "ge", "lt", "le"]},
+                        "value": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+                    },
+                    "required": ["field", "op", "value"],
+                },
+            },
+            "limit": INT,
+            "offset": INT,
+        }
+    ),
+    "inspect_training_errors": _schema(
+        {"limit": INT, "offset": INT, "only_misclassified": {"type": "boolean"}}
+    ),
     "execute_python": _schema({"code": STR}, ["code"]),
     "compare_checkpoints": _schema({"left": STR, "right": STR}),
     "rollback": _schema({"checkpoint": STR}),
     "export_model": _schema(),
 }
 TOOL_DESCRIPTIONS = {
+    "next_training_batch": "Get next bounded batch from the opted-in training partition; reset restarts paging. Never accesses holdouts.",
+    "query_training_data": "Filter opted-in training rows with AND conditions on numeric feature index or target; bounded paging. No SQL/Python expressions.",
+    "inspect_training_errors": "Rank opted-in training rows by current candidate log loss or squared error; optionally only misclassified rows. Returns examples and predictions; never validation/test data.",
     "get_architecture": "Get architecture, tensor shapes, checkpoint names and remaining budgets.",
     "read_weights": "Read a bounded tensor slice; layer indices start at zero. Default slice is 16x16.",
     "write_weights": "Atomically replace one full coefs matrix or intercepts vector, preserving shape.",

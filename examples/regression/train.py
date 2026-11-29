@@ -217,6 +217,7 @@ def make_agent(args):
             model=args.model,
             enable_python=args.enable_python,
             verbose=not getattr(args, "quiet", False),
+            allow_training_data_tools=getattr(args, "allow_training_data_tools", False),
         )
     return ClaudeAgent(model=args.model, verbose=not getattr(args, "quiet", False))
 
@@ -306,6 +307,7 @@ def run_experiment(args):
                 "agent": None if original_agent is None else type(original_agent).__name__,
                 "share_training_examples": args.share_training_examples,
                 "max_training_examples": args.max_training_examples,
+                "allow_training_data_tools": getattr(args, "allow_training_data_tools", False),
             },
             "validation": {
                 "scoring": scoring,
@@ -367,6 +369,11 @@ def build_parser():
         help="Enable Docker math runtime with --agent tools.",
     )
     parser.add_argument("--share-training-examples", action="store_true")
+    parser.add_argument(
+        "--allow-training-data-tools",
+        action="store_true",
+        help="Allow tool agent to query the entire training partition, never holdouts.",
+    )
     parser.add_argument("--max-training-examples", type=int, default=16)
     parser.add_argument("--max-trials", type=int, default=2)
     parser.add_argument("--hidden-units", type=int, default=4)
@@ -407,6 +414,10 @@ def build_parser():
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if args.allow_training_data_tools and (
+        args.agent != "tools" or args.training_mode == "sklearn"
+    ):
+        parser.error("--allow-training-data-tools requires --agent tools and agent training mode")
     if args.enable_python and (args.agent != "tools" or args.training_mode == "sklearn"):
         parser.error("--enable-python requires --agent tools and an agent training mode.")
     if (

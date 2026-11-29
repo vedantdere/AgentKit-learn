@@ -26,6 +26,7 @@ def main():
     )
     parser.add_argument("--model", required=True, help="LiteLLM / SDK model alias")
     parser.add_argument("--enable-python", action="store_true")
+    parser.add_argument("--allow-training-data-tools", action="store_true")
     parser.add_argument("--max-trials", type=int, default=3)
     parser.add_argument("--share-training-examples", action="store_true")
     parser.add_argument("--max-training-examples", type=int, default=16)
@@ -36,7 +37,10 @@ def main():
     if not args.trust_checkpoint:
         parser.error("Supply --trust-checkpoint only for a bundle you trust")
     agent = ClaudeToolAgent(
-        model=args.model, enable_python=args.enable_python, verbose=not args.quiet
+        model=args.model,
+        enable_python=args.enable_python,
+        verbose=not args.quiet,
+        allow_training_data_tools=args.allow_training_data_tools,
     )
     with tracker_from_args(args) as tracker:
         report = refine_checkpoint(

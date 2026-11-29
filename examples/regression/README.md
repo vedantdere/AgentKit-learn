@@ -136,6 +136,15 @@ machine. The folders contain parsed dataset rows and raw SDK records: review
 before sharing, and do not load untrusted joblib files. Earlier metrics-only runs
 cannot be converted into trained bundles; rerun the example to save its weights.
 
+## Let the agent inspect additional training rows
+
+Add `--allow-training-data-tools` to a run using `--agent tools`. The agent can then
+request the next training batch, filter examples by feature/target, and inspect
+its current candidate's highest-error training rows. This grants access to the
+complete training partition in bounded pages, beyond the initial prompt sample.
+Validation and test rows remain unavailable. Queries use already preprocessed
+feature/target values. Calls and weight snapshots are saved in the run artifacts.
+
 ## Tracking preferences
 
 Append `--tracking tensorboard`, `--tracking wandb`, or `--tracking both` to enable
