@@ -56,6 +56,14 @@ def _validate_timeout(timeout):
         raise ValueError("timeout must be None or a positive finite number of seconds.")
 
 
+async def _wait_for_proposal(awaitable, timeout):
+    """Expose one deadline exception across Python 3.10 and newer interpreters."""
+    try:
+        return await asyncio.wait_for(awaitable, timeout=timeout)
+    except asyncio.TimeoutError as error:
+        raise TimeoutError("Agent proposal exceeded the caller-configured timeout") from error
+
+
 class ClaudeAgent:
     """Use the official Claude Agent SDK to propose complete numeric weight arrays.
 
@@ -146,6 +154,6 @@ class ClaudeAgent:
             ):
                 if self.timeout is None:
                     return await run()
-                return await asyncio.wait_for(run(), timeout=self.timeout)
+                return await _wait_for_proposal(run(), self.timeout)
         finally:
             renderer.finish()

@@ -11,6 +11,13 @@ for complete saved experiment bundles.
 For optional experiment logging, see [W&B and TensorBoard tracking](#optional-wb-and-tensorboard-tracking).
 Both are disabled by default and can be enabled independently.
 
+## Project status and community
+
+**0.1.0 is an experimental alpha.** See [CHANGELOG.md](CHANGELOG.md) for the first
+release, [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull requests,
+[SECURITY.md](SECURITY.md) for private vulnerability reporting, and
+[RELEASING.md](RELEASING.md) for PyPI Trusted Publishing instructions.
+
 ## Install locally
 
 Python 3.10+, scikit-learn 1.7–1.9.
@@ -18,8 +25,8 @@ Python 3.10+, scikit-learn 1.7–1.9.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e '.[dev,claude]'
-pytest
+python -m pip install -e '.[dev,claude,examples]'
+python -m pytest
 python examples/linear_recovery.py
 ```
 
