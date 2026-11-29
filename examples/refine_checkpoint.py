@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from aklearn import ClaudeToolAgent, refine_checkpoint
+from aklearn.tracking import add_tracking_arguments, tracker_from_args
 
 
 def main():
@@ -30,23 +31,26 @@ def main():
     parser.add_argument("--max-training-examples", type=int, default=16)
     parser.add_argument("--artifact-dir", type=Path)
     parser.add_argument("--quiet", action="store_true")
+    add_tracking_arguments(parser)
     args = parser.parse_args()
     if not args.trust_checkpoint:
         parser.error("Supply --trust-checkpoint only for a bundle you trust")
     agent = ClaudeToolAgent(
         model=args.model, enable_python=args.enable_python, verbose=not args.quiet
     )
-    report = refine_checkpoint(
-        args.checkpoint,
-        agent=agent,
-        trusted=True,
-        weights=args.weights,
-        max_trials=args.max_trials,
-        share_training_examples=args.share_training_examples,
-        max_training_examples=args.max_training_examples,
-        artifact_dir=args.artifact_dir,
-        source_file=__file__,
-    )
+    with tracker_from_args(args) as tracker:
+        report = refine_checkpoint(
+            args.checkpoint,
+            agent=agent,
+            trusted=True,
+            weights=args.weights,
+            max_trials=args.max_trials,
+            share_training_examples=args.share_training_examples,
+            max_training_examples=args.max_training_examples,
+            artifact_dir=args.artifact_dir,
+            source_file=__file__,
+        )
+        tracker.log_report(report)
     print(json.dumps(report, indent=2, allow_nan=False))
 
 
