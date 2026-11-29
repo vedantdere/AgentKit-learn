@@ -203,6 +203,10 @@ def classification_metrics(model, X, y):
     predicted, probabilities = (model.predict(X), model.predict_proba(X))
     labels = model.classes_.tolist()
     metrics = {
+        "evaluated_rows": len(y),
+        "actual": np.asarray(y).tolist(),
+        "predicted": np.asarray(predicted).tolist(),
+        "probabilities": np.asarray(probabilities).tolist(),
         "accuracy": float(accuracy_score(y, predicted)),
         "balanced_accuracy": float(balanced_accuracy_score(y, predicted)),
         "macro_f1": float(f1_score(y, predicted, average="macro", zero_division=0)),
@@ -264,7 +268,12 @@ def run_experiment(args):
         )
 
         def evaluate(fitted):
-            return classification_metrics(fitted, prepared["X_test"], prepared["y_test"])
+            # Always evaluate the entire fixed test partition, never an LLM sample.
+            result = classification_metrics(fitted, prepared["X_test"], prepared["y_test"])
+            result["row_indices"] = prepared["indices"]["test"].tolist()
+            if result["evaluated_rows"] != len(prepared["indices"]["test"]):
+                raise ValueError("Evaluation must cover the complete test partition")
+            return result
 
         dummy = DummyClassifier(strategy="prior").fit(prepared["X_train"], prepared["y_train"])
         report = {
@@ -277,6 +286,15 @@ def run_experiment(args):
                 "missing_feature_values": data.missing_feature_values,
                 "dropped_missing_targets": data.dropped_missing_targets,
                 "split_sizes": {key: len(indices) for key, indices in prepared["indices"].items()},
+            },
+            "evaluation": {
+                "method": "fixed_stratified_holdout",
+                "seed": args.seed,
+                "test_rows": len(prepared["indices"]["test"]),
+                "test_fraction": 0.2,
+                "development_rows": len(prepared["indices"]["train"])
+                + len(prepared["indices"]["validation"]),
+                "note": "Validation is internal to development data; all models use the same complete test partition. Training-example sharing does not subsample the test set.",
             },
             "configuration": {
                 "training_mode": model.training_mode_,

@@ -125,3 +125,35 @@ Inference needs no agent/API calls. Use the recorded dependency versions on anot
 machine. The folders contain parsed dataset rows and raw SDK records: review
 before sharing, and do not load untrusted joblib files. Earlier metrics-only runs
 cannot be converted into trained bundles; rerun the example to save its weights.
+
+## Compare sklearn and agent on the complete same test split
+
+Use the normal fixed stratified holdout, not cross-validation. Seed 42 gives
+120 development rows and **30 test rows**. Within development, 90 rows are used
+for fitting and 30 for agent validation/selection. The baseline and agent use the
+same fitting rows, preprocessing, architecture and final test rows. Validation is
+never taken from the test set. Both evaluations use **all 30 test rows**.
+`--max-training-examples 16` controls only training examples shared with the LLM;
+it does not limit test evaluation. The report saves every test row index, actual
+label, predicted label and class probability for the agent, baseline and dummy.
+
+```bash
+# Baseline: no LLM calls.
+python examples/multiclass_classification/train.py \
+  --training-mode sklearn --seed 42 \
+  --output artifacts/multiclass_classification/sklearn_holdout.json
+
+# Agent plus an identical sklearn baseline on the exact same split.
+python examples/multiclass_classification/train.py \
+  --training-mode agent_only --agent tools --enable-python \
+  --model "$AKLEARN_MODEL" --seed 42 \
+  --share-training-examples --max-training-examples 16 --max-trials 3 \
+  --compare-baseline \
+  --output artifacts/multiclass_classification/agent_only.json
+```
+
+Compare `test` and `sklearn_reference_test` in the agent report. Their
+`evaluated_rows`, `row_indices` and `actual` arrays must match. Keep the seed,
+dataset, architecture and solver settings identical when comparing separate runs.
+Unique complete run bundles are still saved automatically. Earlier nested-CV
+reports are not comparable to this evaluation and should not be used here.
