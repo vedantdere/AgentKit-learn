@@ -14,11 +14,13 @@ from sklearn.utils.validation import check_consistent_length, check_is_fitted
 from .._examples import sample_training_examples
 from ..agents import TrialResult, WeightRequest
 from ..progress import log, stage
+from ..tracking import track_trial, tracked_training
 from ..training_data import TrainingData
 from ..weights import WeightSnapshot
 
 
 class AgentRefinementMixin:
+    @tracked_training
     def fit(self, X, y, sample_weight=None, *, X_val=None, y_val=None):
         """Select sklearn, hybrid, or agent-only training with validation-gated edits.
 
@@ -130,6 +132,7 @@ class AgentRefinementMixin:
             raise ValueError("Baseline validation score must be finite.")
         log(f"Initial validation score: {self.best_score_:.6g}", enabled=progress)
         self.history_.append(TrialResult(0, self.best_score_, True))
+        track_trial(0, self.best_score_, True, self.best_score_)
         if not optimize:
             return self
         examples = None
@@ -189,9 +192,11 @@ class AgentRefinementMixin:
                     WeightSnapshot.from_estimator(candidate).apply_to(self)
                     self.best_score_ = score
                     self.agent_weights_edited_ = True
+                track_trial(trial, score, accepted, self.best_score_)
             except Exception as error:
                 log(f"Trial {trial} failed: {type(error).__name__}", enabled=progress)
                 self.history_.append(TrialResult(trial, None, False, type(error).__name__))
+                track_trial(trial, None, False, self.best_score_, error=True)
                 if self.on_agent_error == "raise":
                     raise
         return self

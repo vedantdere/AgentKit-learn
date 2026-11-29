@@ -8,6 +8,9 @@ Already have a trained MLP? See [refine supplied weights](#public-api-refine-sup
 for the Python API, or [refine a saved checkpoint](#improve-an-existing-checkpoint-without-retraining-sklearn)
 for complete saved experiment bundles.
 
+For optional experiment logging, see [W&B and TensorBoard tracking](#optional-wb-and-tensorboard-tracking).
+Both are disabled by default and can be enabled independently.
+
 ## Install locally
 
 Python 3.10+, scikit-learn 1.7–1.9.
@@ -572,6 +575,117 @@ Results go to a unique `refinements/` run directory by default (or use
 path. Inherited `gradient_iterations` counts belong to the parent training, not to
 this agent refinement. Docker must be running with the built math image when
 `--enable-python` is used. This command makes model requests.
+
+## Optional W&B and TensorBoard tracking
+
+Experiment tracking is **off by default**. Select `--tracking none`, `wandb`,
+`tensorboard`, or `both` on any dataset example or the checkpoint-refinement CLI.
+`none` imports neither optional backend and creates no tracker directory, even
+when W&B environment variables are configured. Existing model bundles and console
+progress work independently of these backends.
+
+Choose a tracking preference:
+
+| Preference | CLI arguments | Destination |
+| --- | --- | --- |
+| Off (default) | `--tracking none` | No tracker run or event files |
+| TensorBoard | `--tracking tensorboard` | Local TensorBoard event files |
+| W&B offline | `--tracking wandb --wandb-mode offline` | Local W&B run, no cloud sync |
+| W&B online | `--tracking wandb --wandb-mode online` | Authenticated W&B project |
+| Both locally | `--tracking both --wandb-mode offline` | TensorBoard and offline W&B |
+
+Install only what you want:
+
+```bash
+python -m pip install -e '.[tensorboard]'  # local event files plus viewer
+python -m pip install -e '.[wandb]'        # W&B only
+python -m pip install -e '.[tracking]'     # both
+```
+
+Use the current environment's usual `.[examples,claude]` extras for dataset/agent
+runs as well. TensorBoard uses tensorboardX; PyTorch/TensorFlow are not required.
+Append the desired tracking arguments to your normal training command:
+
+```bash
+# Local TensorBoard events.
+python examples/regression/train.py --training-mode sklearn \
+  --tracking tensorboard --tracking-dir artifacts/tracking
+
+# W&B stored locally, without syncing this run to the cloud.
+python examples/regression/train.py --training-mode sklearn \
+  --tracking wandb --wandb-mode offline --wandb-project aklearn \
+  --run-name regression-baseline
+
+# Both backends; W&B remains offline in this example.
+python examples/regression/train.py \
+  --training-mode agent_only --agent tools --enable-python \
+  --model "$AKLEARN_MODEL" --share-training-examples --max-trials 1 \
+  --compare-baseline --output artifacts/regression/agent_only_python.json \
+  --tracking both --wandb-mode offline --wandb-project aklearn \
+  --tracking-dir artifacts/tracking --run-name regression-agent
+
+# Disable both explicitly.
+python examples/regression/train.py --training-mode sklearn --tracking none
+```
+
+For online W&B tracking, authenticate separately with `wandb login` (or the W&B
+SDK's supported credential configuration) and use `--tracking wandb --wandb-mode online`.
+Optional `--wandb-entity`, `--wandb-project` and `--run-name` select your workspace,
+project and label. `--wandb-mode disabled` turns off W&B even with `--tracking both`,
+while TensorBoard stays enabled. Online tracking is never selected implicitly by
+aklearn; selecting W&B explicitly uses online mode unless you specify otherwise.
+
+Open the local TensorBoard UI:
+
+```bash
+tensorboard --logdir artifacts/tracking --port 6006
+```
+
+Visit `http://localhost:6006`. Each tracking session has a unique directory printed
+by the dataset CLI. Tracker logs are separate from immutable model bundle manifests.
+
+The adapters log aggregate test/baseline metrics, initial validation score, each
+trial's score/acceptance/error, best score, and fit completion/iteration counts.
+Individual fits (including the comparison baseline) use separate `fit_1`, `fit_2`,
+etc. series. Existing sklearn `loss_curve_` values are logged after a fit completes;
+sklearn does not expose live per-epoch callbacks here. LBFGS may have only a final
+loss. Agent refinement does not report a parent's loss curve as newly trained
+epochs and records zero additional gradient iterations.
+
+For library use, a context enables tracking without modifying estimator parameters:
+
+```python
+from aklearn import ExperimentTracker
+
+with ExperimentTracker(
+    backends=("wandb", "tensorboard"),
+    wandb_mode="offline",
+    project="aklearn",
+    name="my-training-run",
+    log_dir="artifacts/tracking",
+    config={"seed": 42, "training_mode": "hybrid"},
+) as tracker:
+    model.fit(X_train, y_train, X_val=X_val, y_val=y_val)
+    tracker.log({"test/score": model.score(X_test, y_test)})
+```
+
+The context also instruments `refine_weights(...)` and refinement invoked through
+`refine_checkpoint(...)`. Plain external sklearn estimators can log metrics through
+`tracker.log`; automatic fit instrumentation applies to aklearn estimators. Native
+composition wrappers delegate to these instrumented estimators. Tracking clients
+are held in context-local state, never attached to saved/deep-copied models.
+
+Backend initialization errors (including missing extras or failed authentication)
+fail explicitly before training starts. Later logging errors warn and disable the
+failed backend without rejecting a model proposal. Writers/runs are closed on
+normal completion and failures. These adapters submit scalar metrics and an explicit
+CLI configuration allowlist; they do not upload model bundles, datasets, predictions,
+raw SDK messages or prompts. User-supplied library `config` is explicit input; avoid
+putting secrets there. W&B may collect its normal run/system metadata. aklearn disables
+W&B code/Git capture but does not override provider privacy policies.
+
+API references: [W&B initialization source](https://github.com/wandb/wandb/blob/main/wandb/sdk/wandb_init.py),
+[tensorboardX writer](https://github.com/lanpa/tensorboardX/blob/master/tensorboardX/writer.py).
 
 ## Live progress and agent events
 

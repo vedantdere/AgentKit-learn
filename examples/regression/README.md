@@ -144,3 +144,13 @@ its current candidate's highest-error training rows. This grants access to the
 complete training partition in bounded pages, beyond the initial prompt sample.
 Validation and test rows remain unavailable. Queries use already preprocessed
 feature/target values. Calls and weight snapshots are saved in the run artifacts.
+
+## Tracking preferences
+
+Append `--tracking tensorboard`, `--tracking wandb`, or `--tracking both` to enable
+optional logging. Use `--tracking none` (the default) to disable it. Install the
+matching optional package extra first; W&B supports `--wandb-mode offline` for local
+logging, and online mode requires your own W&B authentication. Tracker files go to
+unique subdirectories under `artifacts/tracking` unless `--tracking-dir` is set.
+Run `tensorboard --logdir artifacts/tracking --port 6006` for the local viewer.
+Model bundles and JSON reports are saved independently of tracker preferences.

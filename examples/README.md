@@ -101,3 +101,14 @@ These tools operate on the complete training partition in bounded pages; they
 never receive validation/test rows. The initial `--max-training-examples` sample
 limit does not restrict this separate opt-in. See the root README for filters,
 error ranking, model-space units and tool-budget behavior.
+
+## Optional experiment tracking
+
+All dataset scripts and `examples/refine_checkpoint.py` accept
+`--tracking none|wandb|tensorboard|both` (default `none`). Install the relevant
+`aklearn[wandb]`, `aklearn[tensorboard]` or combined `aklearn[tracking]` extra.
+Use `--wandb-mode offline` for local W&B runs, `--tracking-dir` for log storage,
+and `--wandb-project`, `--wandb-entity`, `--run-name` for W&B preferences.
+View local events with `tensorboard --logdir artifacts/tracking --port 6006`.
+Tracking sends aggregate metrics, not saved datasets/model bundles or raw agent
+messages. See the root README for the Python context API and backend behavior.
