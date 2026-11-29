@@ -43,6 +43,9 @@ def test_architecture_reads_are_copies_and_bounded():
         "compare_checkpoints",
         "rollback",
         "export_model",
+        "next_training_batch",
+        "query_training_data",
+        "inspect_training_errors",
     }
     info = session.call("get_architecture")
     assert info["weight_shapes"] == [[2, 2], [2, 1]]

@@ -30,6 +30,7 @@ from ._examples import sample_training_examples
 from .agents import TrialResult, WeightRequest
 from .artifacts import ExperimentRecorder, load_bundle
 from .progress import log
+from .training_data import TrainingData
 from .weights import WeightSnapshot
 
 
@@ -142,6 +143,11 @@ def refine_weights(
         examples = sample_training_examples(
             X_train, y_train, limit=max_training_examples, random_state=random_state
         )
+    training_data = None
+    if getattr(agent, "allow_training_data_tools", False):
+        if X_train is None or y_train is None:
+            raise ValueError("Provide X_train and y_train for training-data tools")
+        training_data = TrainingData(X_train, y_train)
     verbose = getattr(agent, "verbose", True)
     log(
         f"Loaded weights; initial validation score={initial:.6g}; no sklearn training",
@@ -170,6 +176,7 @@ def refine_weights(
             trial=trial,
             history=tuple(selected.history_),
             training_examples=deepcopy(examples),
+            training_data=training_data,
         )
         try:
             proposal = agent.propose(request)
@@ -264,6 +271,7 @@ def refine_checkpoint(
             "max_trials": max_trials,
             "share_training_examples": share_training_examples,
             "max_training_examples": max_training_examples,
+            "allow_training_data_tools": getattr(agent, "allow_training_data_tools", False),
             "seed": seed,
         },
         dataset=old["dataset"],

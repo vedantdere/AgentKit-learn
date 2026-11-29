@@ -19,6 +19,11 @@ TOOL_PROMPT = (
     "Docker math runtime. Modify these arrays without printing whole tensors. Preserve "
     "their dtype and shape. Do not implement gradient descent or training loops. "
     "Use run_forward/inspect_activations on shared training examples or inputs you construct. "
+    "When training_data_tools is enabled, use next_training_batch for more rows, "
+    "query_training_data for structured feature/target filters, and inspect_training_errors "
+    "to rank current candidate failures on training rows. Refine those failures and recheck. "
+    "All values are already in model input/target space; regression targets may be scaled. "
+    "Never mistake training error for validation/test performance. "
     "These tools have no validation/test data or scoring access; the host evaluates the final "
     "candidate afterward. compare_checkpoints and rollback help undo poor edits. "
     "Exports are unvalidated candidate artifacts, not proof of improvement. "
@@ -91,6 +96,7 @@ class ClaudeToolAgent(ClaudeAgent):
         verbose=True,
         event_callback=None,
         tool_callback=None,
+        allow_training_data_tools=False,
     ):
         super().__init__(
             model=model,
@@ -100,6 +106,7 @@ class ClaudeToolAgent(ClaudeAgent):
             event_callback=event_callback,
         )
         self.tool_callback = tool_callback
+        self.allow_training_data_tools = allow_training_data_tools
         self.max_tool_calls = max_tool_calls
         self.max_forward_calls = max_forward_calls
         self.max_read_values = max_read_values
@@ -109,6 +116,10 @@ class ClaudeToolAgent(ClaudeAgent):
         self.python_timeout = python_timeout
 
     async def apropose(self, request):
+        if not isinstance(self.allow_training_data_tools, bool):
+            raise TypeError("allow_training_data_tools must be a boolean")
+        if request.training_data is not None and not self.allow_training_data_tools:
+            raise ValueError("Training-data tool access requires explicit opt-in")
         _positive(self.max_parameters, "max_parameters")
         _validate_timeout(self.timeout)
         if not isinstance(self.enable_python, bool):

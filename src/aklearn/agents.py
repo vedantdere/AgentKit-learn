@@ -8,6 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
+from .training_data import TrainingData
 from .weights import WeightSnapshot
 
 
@@ -27,6 +28,7 @@ class WeightRequest:
     trial: int
     history: tuple[TrialResult, ...]
     training_examples: dict | None = None
+    training_data: TrainingData | None = None
 
 
 class WeightAgent(Protocol):

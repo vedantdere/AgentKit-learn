@@ -292,13 +292,76 @@ Inputs are in the model input space: if preprocessing standardized your features
 
 The sampler never selects rows from `X_val, y_val` or the internal validation partition. Keep your test set outside `fit` and do not include holdout rows in the supplied training data; the library cannot detect a caller passing test rows as training rows. Reusing validation scores across many proposals can still overfit validation feedback.
 
-This setting works with both Claude SDK and HTTP agents, and with the composition wrappers. `sklearn` mode never calls the agent or shares examples. With sharing off, the `training_examples` field is omitted from adapter prompts. Opting in may send personal or proprietary row values to the configured model provider; no automatic redaction is performed, and provider retention policies still apply. Neither adapter receives access to the entire dataset or a dataset-reading tool.
+This setting works with both Claude SDK and HTTP agents, and with the composition wrappers. `sklearn` mode never calls the agent or shares examples. With sharing off, the `training_examples` field is omitted from adapter prompts. Opting in may send personal or proprietary row values to the configured model provider; no automatic redaction is performed, and provider retention policies still apply. Without the separate training-data tool opt-in below, neither adapter receives a dataset-reading tool. The tool adapter can optionally access the complete training partition only.
 
 Run the opt-in Claude example (makes model requests):
 
 ```bash
 python examples/claude_refinement.py --training-mode agent_only --share-training-examples --max-training-examples 16
 ```
+
+## Training-data batches, queries and hard examples
+
+Enable `ClaudeToolAgent(allow_training_data_tools=True)` to let the agent actively
+inspect the **complete training partition** rather than only a fixed prompt sample.
+This is off by default and does not grant access to validation or test rows.
+
+| Tool | Behavior |
+| --- | --- |
+| `next_training_batch(batch_size=16, reset=False)` | Page through training rows with a session cursor; return local training row IDs, model-space X and true y. |
+| `query_training_data(filters=[], limit=16, offset=0)` | Filter training rows using AND conditions over numeric feature indices or targets; page through matches. |
+| `inspect_training_errors(limit=16, offset=0, only_misclassified=False)` | Rank training rows by current-candidate per-row log loss (classification) or mean squared error (regression); include targets, predictions and errors. |
+
+A query condition is `{"field": "feature", "feature": 0, "op": "ge", "value": 1.0}`
+or `{"field": "target", "op": "eq", "value": "Iris-virginica"}`. Operators are
+`eq`, `ne`, `gt`, `ge`, `lt`, `le`; arbitrary SQL/Python expressions are not evaluated.
+Feature values are already imputed/scaled/encoded; regression targets may also be
+standardized. Row IDs are local to the training partition, not original CSV IDs.
+Target-column filters currently require a single target per row.
+
+Error rankings are tied to the current candidate checkpoint and refreshed after
+edits/rollback. Classification can return only misclassified rows. These are
+**training failures**, never test failures. A full scan evaluates training rows in
+bounded chunks and consumes the existing forward-call budget; if that budget
+cannot cover all training rows the tool fails instead of reporting a partial
+ranking as a complete one. Returned pages also respect row/value/tool-call budgets.
+
+Example using the regression script:
+
+```bash
+python examples/regression/train.py \
+  --training-mode agent_only --agent tools --enable-python \
+  --model "$AKLEARN_MODEL" \
+  --allow-training-data-tools \
+  --share-training-examples --max-training-examples 16 --max-trials 1 \
+  --compare-baseline --output artifacts/regression/agent_only_python.json
+```
+
+`--max-training-examples 16` still controls the initial prompt sample. The separate
+`--allow-training-data-tools` flag permits additional bounded tool queries across
+all training rows. The agent chooses when to call these tools. This flag also works
+with binary/multiclass examples and the checkpoint-refinement command.
+
+For the Python API:
+
+```python
+from aklearn import ClaudeToolAgent, refine_weights
+
+agent = ClaudeToolAgent(model="your-model", allow_training_data_tools=True,
+                        enable_python=True)
+result = refine_weights(fitted_mlp, agent=agent,
+                        X_train=X_train, y_train=y_train,
+                        X_val=X_val, y_val=y_val,
+                        scoring="neg_mean_squared_error", max_trials=3)
+```
+
+Native aklearn `fit` supplies only its actual training partition. `refine_weights`
+requires caller-supplied independent `X_train`/`y_train` for this opt-in;
+`refine_checkpoint` reuses its saved training split. Validation remains the host's
+acceptance check and the final test evaluation uses the entire untouched test set.
+Tools are registered but return an explicit opt-in error when access is disabled.
+Training rows returned through tools may be transmitted to the configured model
+provider and recorded in run artifacts, independently of the initial sample limit.
 
 ## Saved models and complete experiment bundles
 

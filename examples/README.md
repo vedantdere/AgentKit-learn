@@ -92,3 +92,12 @@ python examples/binary_classification/train.py --help
 Each script independently supports these controls: `--hidden-units` (default 4), `--solver` (default lbfgs), `--max-iter` (500 gradient iterations), `--max-trials` (2 agent proposals), `--seed`, `--max-training-examples`, `--csv`, `--cache-dir`, `--offline`, `--output` and `--compare-baseline`.
 
 For the implementation, open the `train.py` in the example you want to copy. The small [linear recovery](linear_recovery.py) and [tool programming](tool_programming.py) examples remain available as deterministic interface demonstrations.
+
+## Query training batches and failures
+
+With `--agent tools`, add `--allow-training-data-tools` to opt into
+`next_training_batch`, `query_training_data`, and `inspect_training_errors`.
+These tools operate on the complete training partition in bounded pages; they
+never receive validation/test rows. The initial `--max-training-examples` sample
+limit does not restrict this separate opt-in. See the root README for filters,
+error ranking, model-space units and tool-budget behavior.

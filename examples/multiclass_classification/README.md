@@ -157,3 +157,12 @@ Compare `test` and `sklearn_reference_test` in the agent report. Their
 dataset, architecture and solver settings identical when comparing separate runs.
 Unique complete run bundles are still saved automatically. Earlier nested-CV
 reports are not comparable to this evaluation and should not be used here.
+
+## Let the agent inspect additional training rows
+
+Add `--allow-training-data-tools` to a run using `--agent tools`. The agent can then
+request the next training batch, filter examples by feature/target, and inspect
+its current candidate's highest-error training rows. This grants access to the
+complete training partition in bounded pages, beyond the initial prompt sample.
+Validation and test rows remain unavailable. Queries use already preprocessed
+feature/target values. Calls and weight snapshots are saved in the run artifacts.
